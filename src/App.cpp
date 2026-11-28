@@ -1,6 +1,7 @@
 #include "App.h"
 #include "UI.h"
 #include "Updater.h"
+#include "Version.h"
 #include "imgui.h"
 #include <algorithm>
 #include <cstdio>
@@ -601,6 +602,19 @@ void App::RevertPendingEdits() {
     editingKey_.clear();
 }
 
+void App::AddRow() {
+    std::string err;
+    if (db_.insertRow(currentTable_, err)) {
+        statusMessage_ = "Row added";
+        statusIsError_ = false;
+        RefreshObjects();
+        ReloadCurrentPage();
+    } else {
+        statusMessage_ = "Couldn't add row: " + err;
+        statusIsError_ = true;
+    }
+}
+
 void App::Render() {
     PollLoadResult();
     TickFilterDebounce();
@@ -887,6 +901,12 @@ void App::DrawSettingsPopup() {
         UI::PopSecondaryFont();
     }
 
+    ImGui::Dummy(ImVec2(0, 8));
+    UI::PanelHeaderDivider();
+    UI::PushSecondaryFont();
+    ImGui::TextDisabled("NexoraSQL v%s", NEXORASQL_VERSION);
+    UI::PopSecondaryFont();
+
     ImGui::EndPopup();
     ImGui::PopStyleVar();
 }
@@ -990,6 +1010,11 @@ void App::DrawCenterPanel() {
     else
         ImGui::Text("Rows %d-%lld", shown ? offset_ + 1 : 0, (long long)offset_ + shown);
     UI::PopSecondaryFont();
+
+    if (currentHasRowid_ && !currentIsView_) {
+        ImGui::SameLine(0, 16);
+        if (UI::Button("+ Add Row")) AddRow();
+    }
 
     if (!pendingEdits_.empty()) {
         if (UI::Button(("Apply " + std::to_string(pendingEdits_.size()) + " edit(s)##applyedits").c_str(),

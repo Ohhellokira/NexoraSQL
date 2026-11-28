@@ -109,6 +109,7 @@ private:
     void SelectTable(const std::string& name);
     void ApplyPendingEdits();
     void RevertPendingEdits();
+    void AddRow();
     void ClearColumnFilters();
 
     void ReloadCurrentPage();

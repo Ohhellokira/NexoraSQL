@@ -230,3 +230,16 @@ bool Database::updateCell(const std::string& table, long long rowid, const std::
     sqlite3_finalize(stmt);
     return ok;
 }
+
+bool Database::insertRow(const std::string& table, std::string& err) {
+    if (!db_) { err = "no database open"; return false; }
+    std::string sql = "INSERT INTO " + QuoteIdent(table) + " DEFAULT VALUES";
+    char* errMsg = nullptr;
+    int rc = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, &errMsg);
+    bool ok = (rc == SQLITE_OK);
+    if (!ok) {
+        err = errMsg ? errMsg : "insert failed";
+        sqlite3_free(errMsg);
+    }
+    return ok;
+}

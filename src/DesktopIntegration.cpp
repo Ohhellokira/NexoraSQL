@@ -17,22 +17,24 @@ void DesktopIntegration::Ensure() {
     GetModuleFileNameW(nullptr, exePath, MAX_PATH);
 
     wchar_t appData[MAX_PATH];
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) return;
-    std::wstring shortcutPath = std::wstring(appData) + L"\\Microsoft\\Windows\\Start Menu\\Programs\\NexoraSQL.lnk";
-    if (PathFileExistsW(shortcutPath.c_str())) return;
-
-    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return;
-    IShellLinkW* link = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void**)&link))) {
-        link->SetPath(exePath);
-        IPersistFile* file = nullptr;
-        if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, (void**)&file))) {
-            file->Save(shortcutPath.c_str(), TRUE);
-            file->Release();
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appData))) {
+        std::wstring shortcutPath = std::wstring(appData) + L"\\Microsoft\\Windows\\Start Menu\\Programs\\NexoraSQL.lnk";
+        if (!PathFileExistsW(shortcutPath.c_str()) && SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
+            IShellLinkW* link = nullptr;
+            if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void**)&link))) {
+                link->SetPath(exePath);
+                IPersistFile* file = nullptr;
+                if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, (void**)&file))) {
+                    file->Save(shortcutPath.c_str(), TRUE);
+                    file->Release();
+                }
+                link->Release();
+            }
+            CoUninitialize();
         }
-        link->Release();
     }
-    CoUninitialize();
+
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 }
 #else
 #include <unistd.h>

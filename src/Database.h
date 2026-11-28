@@ -53,6 +53,7 @@ public:
 
     bool updateCell(const std::string& table, long long rowid, const std::string& col,
                      const std::string& newVal, bool setNull, std::string& err);
+    bool insertRow(const std::string& table, std::string& err);
 
 private:
     sqlite3* db_ = nullptr;
