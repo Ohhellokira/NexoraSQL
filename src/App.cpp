@@ -1011,11 +1011,6 @@ void App::DrawCenterPanel() {
         ImGui::Text("Rows %d-%lld", shown ? offset_ + 1 : 0, (long long)offset_ + shown);
     UI::PopSecondaryFont();
 
-    if (currentHasRowid_ && !currentIsView_) {
-        ImGui::SameLine(0, 16);
-        if (UI::Button("+ Add Row")) AddRow();
-    }
-
     if (!pendingEdits_.empty()) {
         if (UI::Button(("Apply " + std::to_string(pendingEdits_.size()) + " edit(s)##applyedits").c_str(),
                         ImVec2(0, 0), UI::ButtonVariant::Success))
@@ -1173,9 +1168,18 @@ void App::DrawDataTable() {
             }
         }
     }
+    if (editable) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::PushStyleColor(ImGuiCol_Text, UI::Color::TextMuted());
+        if (ImGui::Selectable("+ Add row", false, ImGuiSelectableFlags_SpanAllColumns))
+            AddRow();
+        ImGui::PopStyleColor();
+    }
+
     ImGui::EndTable();
 
-    if (empty) {
+    if (empty && !editable) {
         std::string summary = ActiveFilterSummary();
         DrawEmptyState(summary.empty() ? "No rows" : ("No results for " + summary));
     }
