@@ -19,6 +19,7 @@ namespace {
 
     constexpr ImGuiID kTableFadeAnimId = 0x7ab1e001;
     constexpr ImGuiID kSearchResultsFadeAnimId = 0x5ea2c4e5;
+    constexpr long long kNewRowId = -1;
 
     std::string formatSize(long long bytes) {
         const char* units[] = { "B", "KB", "MB", "GB" };
@@ -315,6 +316,7 @@ void App::RefreshObjects() {
 void App::SelectTable(const std::string& name) {
     currentTable_ = name;
     pendingEdits_.clear();
+    hasPendingNewRow_ = false;
     editingKey_.clear();
     offset_ = 0;
     sortColumn_.clear();
@@ -584,35 +586,48 @@ void App::DrawGlobalSearchBar() {
 
 void App::ApplyPendingEdits() {
     std::string err;
-    for (auto& [key, edit] : pendingEdits_) {
-        std::string e;
-        if (!db_.updateCell(currentTable_, edit.rowid, edit.column, edit.newValue, edit.setNull, e))
-            err += e + "\n";
+
+    if (hasPendingNewRow_) {
+        std::vector<Database::ColumnValue> values;
+        for (auto& [key, edit] : pendingEdits_)
+            if (edit.rowid == kNewRowId) values.push_back({ edit.column, edit.newValue, edit.setNull });
+
+        std::string insertErr;
+        if (db_.insertRow(currentTable_, values, insertErr)) {
+            hasPendingNewRow_ = false;
+            for (auto it = pendingEdits_.begin(); it != pendingEdits_.end(); ) {
+                if (it->second.rowid == kNewRowId) it = pendingEdits_.erase(it);
+                else ++it;
+            }
+        } else {
+            err += "New row: " + insertErr + "\n";
+        }
     }
-    pendingEdits_.clear();
+
+    for (auto it = pendingEdits_.begin(); it != pendingEdits_.end(); ) {
+        if (it->second.rowid == kNewRowId) { ++it; continue; }
+        std::string e;
+        if (!db_.updateCell(currentTable_, it->second.rowid, it->second.column, it->second.newValue, it->second.setNull, e))
+            err += e + "\n";
+        it = pendingEdits_.erase(it);
+    }
+
     if (!err.empty()) {
         statusMessage_ = "Some edits failed: " + err;
         statusIsError_ = true;
     }
+    RefreshObjects();
     ReloadCurrentPage();
 }
 
 void App::RevertPendingEdits() {
     pendingEdits_.clear();
+    hasPendingNewRow_ = false;
     editingKey_.clear();
 }
 
 void App::AddRow() {
-    std::string err;
-    if (db_.insertRow(currentTable_, err)) {
-        statusMessage_ = "Row added";
-        statusIsError_ = false;
-        RefreshObjects();
-        ReloadCurrentPage();
-    } else {
-        statusMessage_ = "Couldn't add row: " + err;
-        statusIsError_ = true;
-    }
+    hasPendingNewRow_ = true;
 }
 
 void App::Render() {
@@ -1011,9 +1026,10 @@ void App::DrawCenterPanel() {
         ImGui::Text("Rows %d-%lld", shown ? offset_ + 1 : 0, (long long)offset_ + shown);
     UI::PopSecondaryFont();
 
-    if (!pendingEdits_.empty()) {
-        if (UI::Button(("Apply " + std::to_string(pendingEdits_.size()) + " edit(s)##applyedits").c_str(),
-                        ImVec2(0, 0), UI::ButtonVariant::Success))
+    if (!pendingEdits_.empty() || hasPendingNewRow_) {
+        std::string label = hasPendingNewRow_ ? "Save new row##applyedits"
+                                               : "Apply " + std::to_string(pendingEdits_.size()) + " edit(s)##applyedits";
+        if (UI::Button(label.c_str(), ImVec2(0, 0), UI::ButtonVariant::Success))
             ApplyPendingEdits();
         ImGui::SameLine();
         if (UI::Button("Revert")) RevertPendingEdits();
@@ -1110,6 +1126,53 @@ void App::DrawDataTable() {
     }
 
     bool editable = currentHasRowid_ && !currentIsView_;
+
+    auto drawCell = [&](long long rowid, int c, const std::string& baseValue, bool baseIsNull) {
+        ImGui::PushID(c);
+        std::string key = std::to_string(rowid) + "|" + currentPage_.columns[c];
+        auto pendingIt = pendingEdits_.find(key);
+
+        if (editable && editingKey_ == key) {
+            ImGui::SetNextItemWidth(-1);
+            if (editFocusPending_) { ImGui::SetKeyboardFocusHere(); editFocusPending_ = false; }
+            bool enter = ImGui::InputText("##e", editBuf_, sizeof(editBuf_),
+                                            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+            if (enter || ImGui::IsItemDeactivated()) {
+                PendingEdit pe{ rowid, currentPage_.columns[c], editBuf_, false };
+                pendingEdits_[key] = pe;
+                editingKey_.clear();
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape)) editingKey_.clear();
+        } else {
+            std::string display;
+            bool showNull = baseIsNull;
+            if (pendingIt != pendingEdits_.end()) {
+                display = pendingIt->second.newValue;
+                showNull = pendingIt->second.setNull;
+            } else {
+                display = baseValue;
+            }
+
+            ImVec2 cellStart = ImGui::GetCursorScreenPos();
+            ImGui::Selectable("##cell", false);
+            bool dbl = editable && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+            ImGui::SetCursorScreenPos(cellStart);
+            const std::string& colTerm = (c < (int)committedColumnFilters_.size()) ? committedColumnFilters_[c] : std::string();
+            if (showNull)
+                ImGui::TextDisabled("NULL");
+            else
+                drawHighlightedText(display.empty() ? " " : display, colTerm);
+
+            if (dbl) {
+                editingKey_ = key;
+                std::string initial = (pendingIt != pendingEdits_.end()) ? pendingIt->second.newValue : baseValue;
+                snprintf(editBuf_, sizeof(editBuf_), "%s", initial.c_str());
+                editFocusPending_ = true;
+            }
+        }
+        ImGui::PopID();
+    };
+
     if (!empty) {
         ImGuiListClipper clipper;
         clipper.Begin((int)currentPage_.rows.size());
@@ -1118,57 +1181,26 @@ void App::DrawDataTable() {
                 ImGui::TableNextRow();
                 auto& row = currentPage_.rows[r];
                 long long rowid = currentPage_.rowids[r];
+                ImGui::PushID(r);
                 for (int c = 0; c < ncols; c++) {
                     ImGui::TableSetColumnIndex(c);
-                    ImGui::PushID(r * ncols + c);
-                    std::string key = std::to_string(rowid) + "|" + currentPage_.columns[c];
                     bool isNullCell = currentPage_.isNull[(size_t)r * ncols + c];
-                    auto pendingIt = pendingEdits_.find(key);
-
-                    if (editable && editingKey_ == key) {
-                        ImGui::SetNextItemWidth(-1);
-                        if (editFocusPending_) { ImGui::SetKeyboardFocusHere(); editFocusPending_ = false; }
-                        bool enter = ImGui::InputText("##e", editBuf_, sizeof(editBuf_),
-                                                        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
-                        if (enter || ImGui::IsItemDeactivated()) {
-                            PendingEdit pe{ rowid, currentPage_.columns[c], editBuf_, false };
-                            pendingEdits_[key] = pe;
-                            editingKey_.clear();
-                        }
-                        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) editingKey_.clear();
-                    } else {
-                        std::string display;
-                        bool showNull = isNullCell;
-                        if (pendingIt != pendingEdits_.end()) {
-                            display = pendingIt->second.newValue;
-                            showNull = pendingIt->second.setNull;
-                        } else {
-                            display = row[c];
-                        }
-
-                        ImVec2 cellStart = ImGui::GetCursorScreenPos();
-                        ImGui::Selectable("##cell", false);
-                        bool dbl = editable && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-                        ImGui::SetCursorScreenPos(cellStart);
-                        const std::string& colTerm = (c < (int)committedColumnFilters_.size()) ? committedColumnFilters_[c] : std::string();
-                        if (showNull)
-                            ImGui::TextDisabled("NULL");
-                        else
-                            drawHighlightedText(display.empty() ? " " : display, colTerm);
-
-                        if (dbl) {
-                            editingKey_ = key;
-                            std::string initial = (pendingIt != pendingEdits_.end()) ? pendingIt->second.newValue : row[c];
-                            snprintf(editBuf_, sizeof(editBuf_), "%s", initial.c_str());
-                            editFocusPending_ = true;
-                        }
-                    }
-                    ImGui::PopID();
+                    drawCell(rowid, c, row[c], isNullCell);
                 }
+                ImGui::PopID();
             }
         }
     }
-    if (editable) {
+
+    if (editable && hasPendingNewRow_) {
+        ImGui::TableNextRow();
+        ImGui::PushID("##newrow");
+        for (int c = 0; c < ncols; c++) {
+            ImGui::TableSetColumnIndex(c);
+            drawCell(kNewRowId, c, "", true);
+        }
+        ImGui::PopID();
+    } else if (editable) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         ImGui::PushStyleColor(ImGuiCol_Text, UI::Color::TextMuted());

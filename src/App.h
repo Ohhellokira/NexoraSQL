@@ -78,6 +78,7 @@ private:
     long long pendingFilteredCount_ = -1;
 
     std::map<std::string, PendingEdit> pendingEdits_;
+    bool hasPendingNewRow_ = false;
     char editBuf_[1024] = "";
     std::string editingKey_;
     bool editFocusPending_ = false;

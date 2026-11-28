@@ -243,3 +243,37 @@ bool Database::insertRow(const std::string& table, std::string& err) {
     }
     return ok;
 }
+
+bool Database::insertRow(const std::string& table, const std::vector<ColumnValue>& values, std::string& err) {
+    if (!db_) { err = "no database open"; return false; }
+    if (values.empty()) return insertRow(table, err);
+
+    std::string sql = "INSERT INTO " + QuoteIdent(table) + " (";
+    for (size_t i = 0; i < values.size(); i++) {
+        if (i) sql += ", ";
+        sql += QuoteIdent(values[i].column);
+    }
+    sql += ") VALUES (";
+    for (size_t i = 0; i < values.size(); i++) {
+        if (i) sql += ", ";
+        sql += "?" + std::to_string(i + 1);
+    }
+    sql += ")";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    for (size_t i = 0; i < values.size(); i++) {
+        if (values[i].isNull)
+            sqlite3_bind_null(stmt, (int)i + 1);
+        else
+            sqlite3_bind_text(stmt, (int)i + 1, values[i].value.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    int rc = sqlite3_step(stmt);
+    bool ok = (rc == SQLITE_DONE);
+    if (!ok) err = sqlite3_errmsg(db_);
+    sqlite3_finalize(stmt);
+    return ok;
+}

@@ -55,6 +55,13 @@ public:
                      const std::string& newVal, bool setNull, std::string& err);
     bool insertRow(const std::string& table, std::string& err);
 
+    struct ColumnValue {
+        std::string column;
+        std::string value;
+        bool isNull;
+    };
+    bool insertRow(const std::string& table, const std::vector<ColumnValue>& values, std::string& err);
+
 private:
     sqlite3* db_ = nullptr;
     std::string path_;
