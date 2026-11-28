@@ -1,0 +1,3 @@
+#include "resource.h"
+
+IDI_APPICON ICON "@CMAKE_SOURCE_DIR_RC@/res/app.ico"
