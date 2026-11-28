@@ -1,0 +1,17 @@
+build/
+build-*/
+out/
+bin/
+obj/
+*.obj
+*.ilk
+*.pdb
+*.exe
+*.exp
+*.lib
+.vs/
+.vscode/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
