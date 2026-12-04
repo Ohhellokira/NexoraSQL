@@ -6,6 +6,7 @@
 #include <vector>
 #include <array>
 #include <map>
+#include <set>
 #include <utility>
 #include <mutex>
 #include <atomic>
@@ -78,6 +79,7 @@ private:
     long long pendingFilteredCount_ = -1;
 
     std::map<std::string, PendingEdit> pendingEdits_;
+    std::set<long long> pendingDeletes_;
     bool hasPendingNewRow_ = false;
     char editBuf_[1024] = "";
     std::string editingKey_;
@@ -111,6 +113,11 @@ private:
     void ApplyPendingEdits();
     void RevertPendingEdits();
     void AddRow();
+    bool showImportRowDialog_ = false;
+    bool pasteRowFocusPending_ = false;
+    char pasteRowBuf_[1024] = "";
+    void ImportPastedRow(const std::string& text);
+    void DrawImportRowDialog();
     void ClearColumnFilters();
 
     void ReloadCurrentPage();
@@ -134,8 +141,10 @@ private:
     void DrawEmptyState(const std::string& message, UI::IconKind icon = UI::IconKind::None, bool dropZone = false);
 
     std::atomic<bool> updateApplying_{false};
+    bool updateTriggered_ = false;
     std::mutex updateErrorMutex_;
     std::string updateErrorPending_;
     bool updateErrorReady_ = false;
     void DrawUpdateBadge();
+    void StartUpdateApply();
 };

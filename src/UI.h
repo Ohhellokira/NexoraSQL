@@ -59,7 +59,7 @@ namespace UI {
 
     void DrawFocusRingIfActive();
 
-    enum class IconKind { None, Database, Search, Play, Table, View, ListHeader, Terminal, ArrowLeft, UploadDrop, Refresh, Gear, History, Close };
+    enum class IconKind { None, Database, Search, Play, Table, View, ListHeader, Terminal, ArrowLeft, UploadDrop, Refresh, Gear, History, Close, Trash, Pin, PinFilled };
 
     void DrawIcon(IconKind kind, ImDrawList* dl, ImVec2 center, float size, ImU32 color, float thickness = 1.5f);
     void DrawSpinner(ImDrawList* dl, ImVec2 center, float radius, ImU32 color, float thickness = 2.0f);

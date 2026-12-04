@@ -434,6 +434,27 @@ void UI::DrawIcon(IconKind kind, ImDrawList* dl, ImVec2 c, float size, ImU32 col
         dl->AddLine(ImVec2(c.x - s, c.y + s), ImVec2(c.x + s, c.y - s), color, thickness);
         break;
     }
+    case IconKind::Trash: {
+        float w = r * 0.85f, h = r * 0.95f;
+        ImVec2 topLeft(c.x - w * 0.5f, c.y - h * 0.3f);
+        ImVec2 bottomRight(c.x + w * 0.5f, c.y + h * 0.65f);
+        dl->AddRect(topLeft, bottomRight, color, 1.0f, 0, thickness);
+        dl->AddLine(ImVec2(c.x - w * 0.7f, c.y - h * 0.3f), ImVec2(c.x + w * 0.7f, c.y - h * 0.3f), color, thickness);
+        dl->AddLine(ImVec2(c.x - w * 0.22f, c.y - h * 0.48f), ImVec2(c.x + w * 0.22f, c.y - h * 0.48f), color, thickness);
+        break;
+    }
+    case IconKind::Pin:
+    case IconKind::PinFilled: {
+        ImVec2 head(c.x, c.y - r * 0.35f);
+        float headR = r * 0.42f;
+        if (kind == IconKind::PinFilled)
+            dl->AddCircleFilled(head, headR, color, 16);
+        dl->AddCircle(head, headR, color, 16, thickness);
+        float collarY = head.y + headR + 1.0f;
+        dl->AddLine(ImVec2(c.x - r * 0.55f, collarY), ImVec2(c.x + r * 0.55f, collarY), color, thickness);
+        dl->AddLine(ImVec2(c.x, collarY), ImVec2(c.x, c.y + r), color, thickness);
+        break;
+    }
     case IconKind::None:
     default:
         break;
@@ -607,10 +628,11 @@ bool UI::Toggle(const char* label, bool* v) {
     ImVec2 labelSize = ImGui::CalcTextSize(label, labelEnd);
 
     float frameH = ImGui::GetFrameHeight();
-    float height = frameH * 0.62f;
+    float height = frameH * 0.85f;
     float width = height * 1.8f;
     ImVec2 pos = window->DC.CursorPos;
-    ImRect trackBb(pos, ImVec2(pos.x + width, pos.y + frameH));
+    float trackY = pos.y + (frameH - height) * 0.5f;
+    ImRect trackBb(ImVec2(pos.x, trackY), ImVec2(pos.x + width, trackY + height));
     float labelGap = labelSize.x > 0.0f ? style.ItemInnerSpacing.x + labelSize.x : 0.0f;
     ImRect totalBb(pos, ImVec2(pos.x + width + labelGap, pos.y + frameH));
 

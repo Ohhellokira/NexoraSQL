@@ -277,3 +277,19 @@ bool Database::insertRow(const std::string& table, const std::vector<ColumnValue
     sqlite3_finalize(stmt);
     return ok;
 }
+
+bool Database::deleteRow(const std::string& table, long long rowid, std::string& err) {
+    if (!db_) { err = "no database open"; return false; }
+    std::string sql = "DELETE FROM " + QuoteIdent(table) + " WHERE rowid = ?1";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    sqlite3_bind_int64(stmt, 1, rowid);
+    int rc = sqlite3_step(stmt);
+    bool ok = (rc == SQLITE_DONE);
+    if (!ok) err = sqlite3_errmsg(db_);
+    sqlite3_finalize(stmt);
+    return ok;
+}

@@ -21,6 +21,24 @@ namespace {
     constexpr ImGuiID kSearchResultsFadeAnimId = 0x5ea2c4e5;
     constexpr long long kNewRowId = -1;
 
+    std::vector<std::string> SplitRowText(const std::string& text) {
+        std::vector<std::string> parts;
+        if (text.empty()) return parts;
+        char delim = (text.find('\t') != std::string::npos) ? '\t' : ',';
+        std::string cur;
+        for (char c : text) {
+            if (c == delim) { parts.push_back(cur); cur.clear(); }
+            else cur += c;
+        }
+        parts.push_back(cur);
+        for (auto& p : parts) {
+            size_t start = p.find_first_not_of(" \t\r\n");
+            size_t end = p.find_last_not_of(" \t\r\n");
+            p = (start == std::string::npos) ? "" : p.substr(start, end - start + 1);
+        }
+        return parts;
+    }
+
     std::string formatSize(long long bytes) {
         const char* units[] = { "B", "KB", "MB", "GB" };
         double v = (double)bytes;
@@ -185,7 +203,7 @@ void App::DrawOpenFileDialog() {
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(560, 420), ImGuiCond_Appearing);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, openT);
-    if (!ImGui::BeginPopupModal("Open Database", nullptr, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::BeginPopupModal("Open Database", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PopStyleVar();
         return;
     }
@@ -263,6 +281,69 @@ void App::DrawOpenFileDialog() {
     ImGui::PopStyleVar();
 }
 
+void App::DrawImportRowDialog() {
+    ImGuiID openAnimId = ImGui::GetID("##ImportRowAnim");
+    if (showImportRowDialog_) {
+        ImGui::OpenPopup("Import Row");
+        showImportRowDialog_ = false;
+        pasteRowBuf_[0] = '\0';
+        pasteRowFocusPending_ = true;
+        UI::ResetAnim(openAnimId, 0.0f);
+    }
+    float openT = UI::Animate(openAnimId, 1.0f, UI::kPopupOpenSpeed);
+
+    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+    center.y += (1.0f - openT) * 18.0f;
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(480, 0), ImGuiCond_Appearing);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, openT);
+    if (!ImGui::BeginPopupModal("Import Row", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PopStyleVar();
+        return;
+    }
+
+    UI::PanelHeaderTitle("Import Row", UI::IconKind::UploadDrop);
+    float closeBtnW = ImGui::GetTextLineHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - closeBtnW - ImGui::GetStyle().WindowPadding.x);
+    if (UI::Button("##closeimportrow", ImVec2(0, 0), UI::ButtonVariant::Secondary, UI::IconKind::Close))
+        ImGui::CloseCurrentPopup();
+    UI::PanelHeaderDivider();
+
+    UI::PushSecondaryFont();
+    ImGui::TextDisabled("Paste a row (comma or tab separated)");
+    UI::PopSecondaryFont();
+    ImGui::SetNextItemWidth(-1);
+    if (pasteRowFocusPending_) { ImGui::SetKeyboardFocusHere(); pasteRowFocusPending_ = false; }
+    ImGui::InputTextWithHint("##pasterow", "name,age,...", pasteRowBuf_, sizeof(pasteRowBuf_));
+    UI::DrawFocusRingIfActive();
+
+    ImGui::Dummy(ImVec2(0, 6));
+    UI::PushSecondaryFont();
+    ImGui::TextDisabled("Preview");
+    UI::PopSecondaryFont();
+
+    std::vector<std::string> parts = SplitRowText(pasteRowBuf_);
+    ImGui::BeginChild("##importrowpreview", ImVec2(0, 150), true);
+    for (size_t i = 0; i < currentPage_.columns.size(); i++) {
+        ImGui::TextUnformatted(currentPage_.columns[i].c_str());
+        ImGui::SameLine(160);
+        ImGui::TextUnformatted((i < parts.size()) ? parts[i].c_str() : "");
+    }
+    ImGui::EndChild();
+
+    ImGui::Dummy(ImVec2(0, 8));
+    if (UI::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::SameLine();
+    if (UI::Button("Add Row", ImVec2(0, 0), UI::ButtonVariant::Success)) {
+        ImportPastedRow(pasteRowBuf_);
+        pasteRowBuf_[0] = '\0';
+        ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::EndPopup();
+    ImGui::PopStyleVar();
+}
+
 void App::OnFileDropped(const std::string& path) {
     if (!hasExt(path, { ".db", ".sqlite", ".sqlite3" })) {
         statusMessage_ = "Dropped file isn't a .db/.sqlite/.sqlite3 file";
@@ -316,6 +397,7 @@ void App::RefreshObjects() {
 void App::SelectTable(const std::string& name) {
     currentTable_ = name;
     pendingEdits_.clear();
+    pendingDeletes_.clear();
     hasPendingNewRow_ = false;
     editingKey_.clear();
     offset_ = 0;
@@ -587,6 +669,17 @@ void App::DrawGlobalSearchBar() {
 void App::ApplyPendingEdits() {
     std::string err;
 
+    for (long long rowid : pendingDeletes_) {
+        std::string e;
+        if (!db_.deleteRow(currentTable_, rowid, e))
+            err += e + "\n";
+    }
+    for (auto it = pendingEdits_.begin(); it != pendingEdits_.end(); ) {
+        if (pendingDeletes_.count(it->second.rowid)) it = pendingEdits_.erase(it);
+        else ++it;
+    }
+    pendingDeletes_.clear();
+
     if (hasPendingNewRow_) {
         std::vector<Database::ColumnValue> values;
         for (auto& [key, edit] : pendingEdits_)
@@ -622,12 +715,28 @@ void App::ApplyPendingEdits() {
 
 void App::RevertPendingEdits() {
     pendingEdits_.clear();
+    pendingDeletes_.clear();
     hasPendingNewRow_ = false;
     editingKey_.clear();
 }
 
 void App::AddRow() {
     hasPendingNewRow_ = true;
+}
+
+void App::ImportPastedRow(const std::string& text) {
+    if (currentPage_.columns.empty()) return;
+    std::vector<std::string> parts = SplitRowText(text);
+
+    hasPendingNewRow_ = true;
+    for (int i = 0; i < (int)parts.size() && i < (int)currentPage_.columns.size(); i++) {
+        const std::string& col = currentPage_.columns[i];
+        if (parts[i].empty() && i < (int)currentColumns_.size() && currentColumns_[i].pk &&
+            toLower(currentColumns_[i].type).find("int") != std::string::npos)
+            continue; // leave the integer primary key blank so SQLite auto-assigns a rowid
+        std::string key = std::to_string(kNewRowId) + "|" + col;
+        pendingEdits_[key] = PendingEdit{ kNewRowId, col, parts[i], false };
+    }
 }
 
 void App::Render() {
@@ -650,6 +759,7 @@ void App::Render() {
     DrawTopBar();
     DrawSettingsPopup();
     DrawOpenFileDialog();
+    DrawImportRowDialog();
     ImGui::Separator();
     DrawGlobalSearchBar();
 
@@ -783,6 +893,22 @@ void App::DrawTopBar() {
     }
 }
 
+void App::StartUpdateApply() {
+    updateApplying_.store(true);
+    Updater::UpdateInfo info = Updater::Result();
+    inFlightLoads_.fetch_add(1);
+    std::thread([this, info]() {
+        std::string err;
+        if (!Updater::DownloadAndApply(info, err)) {
+            std::lock_guard<std::mutex> lock(updateErrorMutex_);
+            updateErrorPending_ = "Update failed: " + err;
+            updateErrorReady_ = true;
+            updateApplying_.store(false);
+        }
+        inFlightLoads_.fetch_sub(1);
+    }).detach();
+}
+
 void App::DrawUpdateBadge() {
     {
         std::lock_guard<std::mutex> lock(updateErrorMutex_);
@@ -794,30 +920,27 @@ void App::DrawUpdateBadge() {
     }
 
     if (!Updater::Checked() || !Updater::Result().available) return;
+    bool silent = Settings::Get().silentUpdates;
 
     if (updateApplying_.load()) {
-        ImGui::BeginDisabled();
-        UI::Button("Updating...", ImVec2(0, 0), UI::ButtonVariant::Secondary, UI::IconKind::Refresh);
-        ImGui::EndDisabled();
+        if (!silent) {
+            ImGui::BeginDisabled();
+            UI::Button("Updating...", ImVec2(0, 0), UI::ButtonVariant::Secondary, UI::IconKind::Refresh);
+            ImGui::EndDisabled();
+        }
+        return;
+    }
+
+    if (silent) {
+        if (updateTriggered_ || !pendingEdits_.empty() || hasPendingNewRow_) return;
+        updateTriggered_ = true;
+        StartUpdateApply();
         return;
     }
 
     std::string label = "Update to v" + Updater::Result().latestVersion;
-    if (UI::Button(label.c_str(), ImVec2(0, 0), UI::ButtonVariant::Success, UI::IconKind::Refresh)) {
-        updateApplying_.store(true);
-        Updater::UpdateInfo info = Updater::Result();
-        inFlightLoads_.fetch_add(1);
-        std::thread([this, info]() {
-            std::string err;
-            if (!Updater::DownloadAndApply(info, err)) {
-                std::lock_guard<std::mutex> lock(updateErrorMutex_);
-                updateErrorPending_ = "Update failed: " + err;
-                updateErrorReady_ = true;
-                updateApplying_.store(false);
-            }
-            inFlightLoads_.fetch_sub(1);
-        }).detach();
-    }
+    if (UI::Button(label.c_str(), ImVec2(0, 0), UI::ButtonVariant::Success, UI::IconKind::Refresh))
+        StartUpdateApply();
 }
 
 void App::DrawSettingsPopup() {
@@ -832,7 +955,7 @@ void App::DrawSettingsPopup() {
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     center.y += (1.0f - openT) * 18.0f;
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGuiWindowFlags popupFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize;
+    ImGuiWindowFlags popupFlags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar;
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, openT);
     if (!ImGui::BeginPopupModal("Settings", nullptr, popupFlags)) {
         ImGui::PopStyleVar();
@@ -841,11 +964,14 @@ void App::DrawSettingsPopup() {
 
     const float themeGridWidth = 760.0f;
 
-    UI::PanelHeaderTitle("Appearance", UI::IconKind::Gear);
+    UI::PanelHeaderTitle("Settings", UI::IconKind::Gear);
     float closeBtnW = ImGui::GetTextLineHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
     ImGui::SameLine(themeGridWidth - closeBtnW);
     if (UI::Button("##closesettings", ImVec2(0, 0), UI::ButtonVariant::Secondary, UI::IconKind::Close))
         ImGui::CloseCurrentPopup();
+    UI::PanelHeaderDivider();
+
+    UI::PanelHeaderTitle("Appearance", UI::IconKind::None);
     UI::PanelHeaderDivider();
 
     ImGui::TextUnformatted("Theme");
@@ -917,6 +1043,11 @@ void App::DrawSettingsPopup() {
     }
 
     ImGui::Dummy(ImVec2(0, 8));
+    UI::PanelHeaderTitle("Updates", UI::IconKind::Refresh);
+    UI::PanelHeaderDivider();
+    if (UI::Toggle("Install updates automatically", &Settings::Get().silentUpdates))
+        Settings::Save();
+
     UI::PanelHeaderDivider();
     UI::PushSecondaryFont();
     ImGui::TextDisabled("NexoraSQL v%s", NEXORASQL_VERSION);
@@ -938,17 +1069,65 @@ void App::DrawLeftPanel() {
 
     ImGui::BeginChild("##objlist", ImVec2(0, 0), false);
     std::string filterLower = toLower(objectFilter_);
+    const std::string& dbPath = db_.path();
+
+    std::vector<ObjectInfo*> sorted;
+    for (auto& obj : objects_) sorted.push_back(&obj);
+    std::stable_sort(sorted.begin(), sorted.end(), [&](ObjectInfo* a, ObjectInfo* b) {
+        bool pa = Settings::IsPinned(dbPath, a->name);
+        bool pb = Settings::IsPinned(dbPath, b->name);
+        return pa && !pb;
+    });
+
     int shown = 0;
-    for (auto& obj : objects_) {
+    for (auto* objPtr : sorted) {
+        auto& obj = *objPtr;
         if (!filterLower.empty() && toLower(obj.name).find(filterLower) == std::string::npos)
             continue;
         shown++;
+        bool pinned = Settings::IsPinned(dbPath, obj.name);
         char label[320];
         std::string countStr = obj.rowCount >= 0 ? std::to_string(obj.rowCount) : "?";
-        snprintf(label, sizeof(label), "%s\n%s  *  %s rows", obj.name.c_str(), obj.isView ? "view" : "table", countStr.c_str());
+        snprintf(label, sizeof(label), "%s\n%s  *  %s rows%s", obj.name.c_str(), obj.isView ? "view" : "table",
+                 countStr.c_str(), pinned ? "  *  pinned" : "");
         bool selected = (currentTable_ == obj.name);
+        ImGui::PushID(obj.name.c_str());
+        ImGui::SetNextItemAllowOverlap();
         if (UI::SelectableAnimated(label, selected, ImVec2(0, 0), obj.isView ? UI::IconKind::View : UI::IconKind::Table))
             SelectTable(obj.name);
+        if (ImGui::BeginPopupContextItem("##rowctx")) {
+            if (ImGui::MenuItem(pinned ? "Unpin" : "Pin"))
+                Settings::TogglePinned(dbPath, obj.name);
+            ImGui::EndPopup();
+        }
+
+        ImVec2 rowMin = ImGui::GetItemRectMin(), rowMax = ImGui::GetItemRectMax();
+        ImVec2 afterRow = ImGui::GetCursorScreenPos();
+        bool rowHovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(rowMin, rowMax);
+        float rowAmt = UI::AnimateHover(ImGui::GetID("##pinvis"), rowHovered || pinned);
+        if (rowAmt > 0.02f) {
+            float btn = ImGui::GetFrameHeight();
+            ImVec2 bMin(rowMax.x - btn - 6.0f, (rowMin.y + rowMax.y - btn) * 0.5f);
+            ImGui::SetCursorScreenPos(bMin);
+            bool clicked = ImGui::InvisibleButton("##pin", ImVec2(btn, btn));
+            bool btnHovered = ImGui::IsItemHovered();
+            float btnAmt = UI::AnimateHover(ImGui::GetID("##pinhover"), btnHovered);
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            if (btnAmt > 0.02f)
+                dl->AddRectFilled(bMin, ImVec2(bMin.x + btn, bMin.y + btn),
+                                  ImGui::GetColorU32(ImVec4(1, 1, 1, 0.10f * btnAmt)), ImGui::GetStyle().FrameRounding);
+            ImVec4 muted = UI::Color::TextMuted(), primary = UI::Color::TextPrimary();
+            ImVec4 col = pinned ? UI::Color::Accent()
+                                : ImVec4(muted.x + (primary.x - muted.x) * btnAmt, muted.y + (primary.y - muted.y) * btnAmt,
+                                         muted.z + (primary.z - muted.z) * btnAmt, muted.w + (primary.w - muted.w) * btnAmt);
+            col.w *= rowAmt;
+            UI::DrawIcon(pinned ? UI::IconKind::PinFilled : UI::IconKind::Pin, dl,
+                         ImVec2(bMin.x + btn * 0.5f, bMin.y + btn * 0.5f), btn * 0.55f, ImGui::GetColorU32(col));
+            if (btnHovered) ImGui::SetTooltip(pinned ? "Unpin" : "Pin to top");
+            if (clicked) Settings::TogglePinned(dbPath, obj.name);
+            ImGui::SetCursorScreenPos(afterRow);
+        }
+        ImGui::PopID();
     }
     if (shown == 0)
         DrawEmptyState(db_.isOpen() ? "No tables or views match" : "Open a database to see its tables", UI::IconKind::ListHeader);
@@ -1026,9 +1205,20 @@ void App::DrawCenterPanel() {
         ImGui::Text("Rows %d-%lld", shown ? offset_ + 1 : 0, (long long)offset_ + shown);
     UI::PopSecondaryFont();
 
-    if (!pendingEdits_.empty() || hasPendingNewRow_) {
-        std::string label = hasPendingNewRow_ ? "Save new row##applyedits"
-                                               : "Apply " + std::to_string(pendingEdits_.size()) + " edit(s)##applyedits";
+    if (currentHasRowid_ && !currentIsView_) {
+        ImGui::SameLine(0, 16);
+        if (UI::Button("Import row...", ImVec2(0, 0), UI::ButtonVariant::Secondary, UI::IconKind::UploadDrop))
+            showImportRowDialog_ = true;
+    }
+
+    if (!pendingEdits_.empty() || hasPendingNewRow_ || !pendingDeletes_.empty()) {
+        std::vector<std::string> parts;
+        if (hasPendingNewRow_) parts.push_back("1 new row");
+        if (!pendingEdits_.empty()) parts.push_back(std::to_string(pendingEdits_.size()) + " edit(s)");
+        if (!pendingDeletes_.empty()) parts.push_back(std::to_string(pendingDeletes_.size()) + " delete(s)");
+        std::string label = "Save";
+        for (size_t i = 0; i < parts.size(); i++) label += (i == 0 ? " " : ", ") + parts[i];
+        label += "##applyedits";
         if (UI::Button(label.c_str(), ImVec2(0, 0), UI::ButtonVariant::Success))
             ApplyPendingEdits();
         ImGui::SameLine();
@@ -1081,17 +1271,21 @@ void App::DrawDataTable() {
     }
 
     bool empty = currentPage_.rows.empty();
+    bool editable = currentHasRowid_ && !currentIsView_;
     ImGuiTableFlags tflags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
                               ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
     int ncols = (int)currentPage_.columns.size();
+    int totalCols = ncols + (editable ? 1 : 0);
     ImVec2 tableSize = empty
         ? ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeightWithSpacing() * 3.2f)
         : ImGui::GetContentRegionAvail();
-    if (!ImGui::BeginTable("datagrid", ncols, tflags, tableSize))
+    if (!ImGui::BeginTable("datagrid", totalCols, tflags, tableSize))
         return;
 
     for (auto& name : currentPage_.columns)
         ImGui::TableSetupColumn(name.c_str(), ImGuiTableColumnFlags_WidthFixed, 150.0f);
+    if (editable)
+        ImGui::TableSetupColumn("##rowactions", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, 32.0f);
     ImGui::TableSetupScrollFreeze(0, 2);
 
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
@@ -1124,8 +1318,6 @@ void App::DrawDataTable() {
         UI::DrawFocusRingIfActive();
         ImGui::PopID();
     }
-
-    bool editable = currentHasRowid_ && !currentIsView_;
 
     auto drawCell = [&](long long rowid, int c, const std::string& baseValue, bool baseIsNull) {
         ImGui::PushID(c);
@@ -1181,11 +1373,24 @@ void App::DrawDataTable() {
                 ImGui::TableNextRow();
                 auto& row = currentPage_.rows[r];
                 long long rowid = currentPage_.rowids[r];
+                bool pendingDelete = pendingDeletes_.count(rowid) > 0;
+                if (pendingDelete)
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(0.55f, 0.14f, 0.14f, 0.35f)));
                 ImGui::PushID(r);
                 for (int c = 0; c < ncols; c++) {
                     ImGui::TableSetColumnIndex(c);
                     bool isNullCell = currentPage_.isNull[(size_t)r * ncols + c];
                     drawCell(rowid, c, row[c], isNullCell);
+                }
+                if (editable) {
+                    ImGui::TableSetColumnIndex(ncols);
+                    if (pendingDelete) {
+                        if (UI::Button("##undodel", ImVec2(0, 0), UI::ButtonVariant::Secondary, UI::IconKind::History))
+                            pendingDeletes_.erase(rowid);
+                    } else {
+                        if (UI::Button("##del", ImVec2(0, 0), UI::ButtonVariant::Secondary, UI::IconKind::Trash))
+                            pendingDeletes_.insert(rowid);
+                    }
                 }
                 ImGui::PopID();
             }
@@ -1197,7 +1402,7 @@ void App::DrawDataTable() {
         ImGui::PushID("##newrow");
         for (int c = 0; c < ncols; c++) {
             ImGui::TableSetColumnIndex(c);
-            drawCell(kNewRowId, c, "", true);
+            drawCell(kNewRowId, c, "", false);
         }
         ImGui::PopID();
     } else if (editable) {

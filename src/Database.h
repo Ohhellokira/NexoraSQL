@@ -61,6 +61,7 @@ public:
         bool isNull;
     };
     bool insertRow(const std::string& table, const std::vector<ColumnValue>& values, std::string& err);
+    bool deleteRow(const std::string& table, long long rowid, std::string& err);
 
 private:
     sqlite3* db_ = nullptr;

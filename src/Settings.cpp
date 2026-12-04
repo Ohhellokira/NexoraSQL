@@ -48,7 +48,13 @@ void Settings::Load() {
         if (key == "themeIndex") g_data.themeIndex = std::atoi(val.c_str());
         else if (key == "leftPanelWidth") g_data.leftPanelWidth = (float)std::atof(val.c_str());
         else if (key == "layoutPreset") g_data.layoutPreset = std::atoi(val.c_str());
+        else if (key == "silentUpdates") g_data.silentUpdates = std::atoi(val.c_str()) != 0;
         else if (key == "recentFile") g_data.recentFiles.push_back(val);
+        else if (key == "pinnedTable") {
+            size_t sep = val.find('|');
+            if (sep != std::string::npos)
+                g_data.pinnedTables.push_back({ val.substr(0, sep), val.substr(sep + 1) });
+        }
     }
 }
 
@@ -58,6 +64,27 @@ void Settings::Save() {
     out << "themeIndex=" << g_data.themeIndex << "\n";
     out << "leftPanelWidth=" << g_data.leftPanelWidth << "\n";
     out << "layoutPreset=" << g_data.layoutPreset << "\n";
+    out << "silentUpdates=" << (g_data.silentUpdates ? 1 : 0) << "\n";
     for (auto& path : g_data.recentFiles)
         out << "recentFile=" << path << "\n";
+    for (auto& p : g_data.pinnedTables)
+        out << "pinnedTable=" << p.dbPath << "|" << p.table << "\n";
+}
+
+bool Settings::IsPinned(const std::string& dbPath, const std::string& table) {
+    for (auto& p : g_data.pinnedTables)
+        if (p.dbPath == dbPath && p.table == table) return true;
+    return false;
+}
+
+void Settings::TogglePinned(const std::string& dbPath, const std::string& table) {
+    for (auto it = g_data.pinnedTables.begin(); it != g_data.pinnedTables.end(); ++it) {
+        if (it->dbPath == dbPath && it->table == table) {
+            g_data.pinnedTables.erase(it);
+            Save();
+            return;
+        }
+    }
+    g_data.pinnedTables.push_back({ dbPath, table });
+    Save();
 }

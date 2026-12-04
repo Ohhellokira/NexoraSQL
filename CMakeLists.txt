@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(nexorasql VERSION 0.2.2 LANGUAGES C CXX)
+project(nexorasql VERSION 0.2.3 LANGUAGES C CXX)
 
 configure_file(${CMAKE_SOURCE_DIR}/src/Version.h.in ${CMAKE_BINARY_DIR}/generated/Version.h @ONLY)
 
